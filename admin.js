@@ -601,6 +601,7 @@ async function carregarProdutosAdmin(forcarBaixar = false) {
             produtos = produtosCache;
             console.log(`📦 Admin: Catálogo carregado do Cache.`);
             renderizarTabelaAdmin();
+            if (typeof window.renderizarTabelaPromocoes === 'function') window.renderizarTabelaPromocoes();
             return;
         }
 
@@ -615,151 +616,134 @@ async function carregarProdutosAdmin(forcarBaixar = false) {
             localStorage.setItem('climario_versao_admin_estoque', vEstoqueNuvem);
             localStorage.setItem('climario_versao_admin_custos', vCustosNuvem);
             renderizarTabelaAdmin();
+            if (typeof window.renderizarTabelaPromocoes === 'function') window.renderizarTabelaPromocoes();
         }
     } catch (err) { console.error("Erro ao carregar produtos admin:", err); }
 }
 
 let usandoPlanoBAdmin = false;
-let canalAdminGlobal = null; // Trava para evitar conexões duplicadas
+let canalAdminGlobal = null;
+let iniciandoCanalAdmin = false;
 
 async function iniciarMonitoramentoAdmin() {
-    // 1. Limpeza rigorosa: Remove o canal anterior garantindo que não ficam "fantasmas"
-    if (window.canalAdminGlobal) {
-        await supabase.removeChannel(window.canalAdminGlobal);
-        window.canalAdminGlobal = null;
-    }
+    // Impede que duas chamadas simultâneas abram canais duplicados
+    if (iniciandoCanalAdmin) return;
+    iniciandoCanalAdmin = true;
 
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) return;
+    try {
+        if (window.canalAdminGlobal) {
+            await supabase.removeChannel(window.canalAdminGlobal);
+            window.canalAdminGlobal = null;
+        }
 
-    console.log("📡 Construindo barreira de nuvem...");
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) return;
 
-    const ocultarDescontosBaixos = document.getElementById('filtro-ocultar-baixos')?.checked;
-    
-    let regraRealtime = { event: 'INSERT', schema: 'public', table: 'solicitacoes_orcamento' };
-    
-    // O Filtro na Nuvem de < 18% continua ativo!
-    if (ocultarDescontosBaixos) {
-        regraRealtime.filter = 'desconto_solicitado=gt.18';
-    }
+        const ocultarDescontosBaixos = document.getElementById('filtro-ocultar-baixos')?.checked;
+        let regraRealtime = { event: 'INSERT', schema: 'public', table: 'solicitacoes_orcamento' };
+        if (ocultarDescontosBaixos) {
+            regraRealtime.filter = 'desconto_solicitado=gt.18';
+        }
 
-    // 2. A MÁGICA: Criamos um nome ÚNICO para o túnel usando o relógio do sistema.
-    // Isso impede que o Supabase empilhe ouvintes (acaba com os logs duplicados!)
-    const nomeDoTunel = 'torre-controle-' + Date.now();
+        const nomeDoTunel = 'torre-controle-' + Date.now();
 
-    window.canalAdminGlobal = supabase.channel(nomeDoTunel)
-        .on('postgres_changes', regraRealtime, (payload) => {
-            
-            // 3. A TRAVA DE TITÂNIO: Se não for um orçamento 100% novo, morre aqui! (0 KB gastos)
-            // Impede orçamentos velhos ou edições de ativarem a sua tela.
-            if (payload.eventType !== 'INSERT') return;
+        window.canalAdminGlobal = supabase.channel(nomeDoTunel)
+            .on('postgres_changes', regraRealtime, (payload) => {
+                if (payload.eventType !== 'INSERT') return;
 
-            console.log("🔔 NOVO ORÇAMENTO RECEBIDO!");
-            if (typeof auditarDownload === 'function') auditarDownload('SUPABASE', 'Realtime Push: Novo Orçamento', payload);
-            
-            const novoOrcamento = payload.new;
-            novoOrcamento.marca = novoOrcamento.snapshot ? novoOrcamento.snapshot.marcaNome : "---";
+                const novoOrcamento = payload.new;
 
-            // 4. LÊ AS REGRAS DA TELA (O Segurança da Porta Visual)
-            const checkBaixos = document.getElementById('filtro-ocultar-baixos')?.checked;
-            const termoBusca = (document.getElementById('filtro-busca-orcamento')?.value || "").trim().toLowerCase();
-            const filtroStatus = document.getElementById('filtro-status-orcamento')?.value || "";
-            const filtroFilial = (document.getElementById('filtro-filial-orcamento')?.value || "").trim();
-            const filtroMarca = document.getElementById('filtro-marca-orcamento')?.value || "";
-            const checkEvidencia = document.getElementById('filtro-com-evidencia')?.checked;
+                // Trava contra duplicação: ignora se este ID já está na lista
+                if (todosOrcamentos.some(o => o.id === novoOrcamento.id)) return;
 
-            let passaNoFiltro = true;
-            
-            if (checkBaixos && (parseFloat(novoOrcamento.desconto_solicitado) || 0) <= 18) passaNoFiltro = false;
-            if (checkEvidencia && (!novoOrcamento.url_evidencia || String(novoOrcamento.url_evidencia).trim() === '' || String(novoOrcamento.url_evidencia) === 'null')) passaNoFiltro = false;
-            if (filtroStatus && novoOrcamento.status !== filtroStatus) passaNoFiltro = false;
-            if (filtroFilial && !String(novoOrcamento.filial).includes(filtroFilial)) passaNoFiltro = false;
-            if (filtroMarca && !(novoOrcamento.marca || "").toUpperCase().includes(filtroMarca)) passaNoFiltro = false;
-            if (termoBusca) {
-                const vendedor = (novoOrcamento.vendedor_email || "").toLowerCase();
-                const codigo = (novoOrcamento.codigo_orcamento || "").toLowerCase();
-                if (!vendedor.includes(termoBusca) && !codigo.includes(termoBusca)) passaNoFiltro = false;
-            }
-
-            // 5. SE PASSOU NO FILTRO, DEIXA ENTRAR NA TELA!
-            if (passaNoFiltro) {
-                todosOrcamentos.unshift(novoOrcamento);
-                const limiteAtualDaTela = paginaAtualAprovacoes * itensPorPagina;
-                if (todosOrcamentos.length > limiteAtualDaTela) {
-                    todosOrcamentos.pop();
+                if (typeof auditarDownload === 'function') {
+                    auditarDownload('SUPABASE', 'Realtime Push: Novo Orçamento', payload);
                 }
-                renderizarTabelaAprovacoes();
-                totalOrcamentos++;
-            }
 
-            // 6. SOMA NO SININHO 
-            if (novoOrcamento.status === 'pendente') {
-                if (!checkBaixos || (parseFloat(novoOrcamento.desconto_solicitado) || 0) > 18) {
-                    const badge = document.getElementById('badge-solicitacoes');
-                    if (badge) {
-                        let atual = parseInt(badge.innerText) || 0;
-                        atualizarBadge(atual + 1);
+                novoOrcamento.marca = novoOrcamento.snapshot ? novoOrcamento.snapshot.marcaNome : "---";
+
+                const checkBaixos = document.getElementById('filtro-ocultar-baixos')?.checked;
+                const termoBusca = (document.getElementById('filtro-busca-orcamento')?.value || "").trim().toLowerCase();
+                const filtroStatus = document.getElementById('filtro-status-orcamento')?.value || "";
+                const filtroFilial = (document.getElementById('filtro-filial-orcamento')?.value || "").trim();
+                const filtroMarca = document.getElementById('filtro-marca-orcamento')?.value || "";
+                const checkEvidencia = document.getElementById('filtro-com-evidencia')?.checked;
+
+                let passaNoFiltro = true;
+                if (checkBaixos && (parseFloat(novoOrcamento.desconto_solicitado) || 0) <= 18) passaNoFiltro = false;
+                if (checkEvidencia && (!novoOrcamento.url_evidencia || String(novoOrcamento.url_evidencia).trim() === '' || String(novoOrcamento.url_evidencia) === 'null')) passaNoFiltro = false;
+                if (filtroStatus && novoOrcamento.status !== filtroStatus) passaNoFiltro = false;
+                if (filtroFilial && !String(novoOrcamento.filial).includes(filtroFilial)) passaNoFiltro = false;
+                if (filtroMarca && !(novoOrcamento.marca || "").toUpperCase().includes(filtroMarca)) passaNoFiltro = false;
+                if (termoBusca) {
+                    const vendedor = (novoOrcamento.vendedor_email || "").toLowerCase();
+                    const codigo = (novoOrcamento.codigo_orcamento || "").toLowerCase();
+                    if (!vendedor.includes(termoBusca) && !codigo.includes(termoBusca)) passaNoFiltro = false;
+                }
+
+                if (passaNoFiltro) {
+                    todosOrcamentos.unshift(novoOrcamento);
+                    const limiteAtualDaTela = paginaAtualAprovacoes * itensPorPagina;
+                    if (todosOrcamentos.length > limiteAtualDaTela) {
+                        todosOrcamentos.pop();
                     }
-                    if (typeof dispararNotificacaoDesktop === 'function') dispararNotificacaoDesktop(novoOrcamento);
+                    renderizarTabelaAprovacoes();
+                    totalOrcamentos++;
                 }
-            }
-        })
-        // Ouvinte B: Atualização de Estoque (Python)
-        .on('postgres_changes', { 
-            event: 'UPDATE', 
-            schema: 'public', 
-            table: 'configuracoes', 
-            filter: 'chave=eq.versao_estoque' 
-        }, () => {
-            console.log("⚡ Realtime Admin: Estoque atualizado pelo script.");
-            carregarProdutosAdmin(true);
-        })
-        .subscribe((status) => {
-            if (status === 'SUBSCRIBED') {
-                console.log("🟢 Conectado Websocket.");
-                
-                // MÁGICA: O túnel voltou? Desliga o Polling de emergência na hora!
-                if (window.timerPollingAdmin) {
-                    clearInterval(window.timerPollingAdmin);
-                    window.timerPollingAdmin = null;
-                    usandoPlanoBAdmin = false;
-                    console.log("✅ Conexão restaurada. Polling desligado para poupar banda.");
-                }
-                
-            } else if (status === 'CHANNEL_ERROR') {
-                window.canalAdminGlobal = null; 
-                
-                if (!usandoPlanoBAdmin) {
-                    usandoPlanoBAdmin = true;
-                    console.warn("🟡 Admin: Erro de canal. Ativando Polling.");
-                    let ultimoCountBanco = -1;
 
-                    // Guarda o Polling numa variável global para podermos "matar" ele depois
-                    window.timerPollingAdmin = setInterval(async () => {
-                        try {
-                            const checkBaixos = document.getElementById('filtro-ocultar-baixos')?.checked;
-                            let query = supabase.from('solicitacoes_orcamento').select('*', { count: 'exact', head: true }).eq('status', 'pendente');
-                            if (checkBaixos) query = query.gt('desconto_solicitado', 18);
-                            
-                            const { count } = await query;
-                            
-                            // 0 KB PING: Só gasta internet se o número de orçamentos mudar!
-                            if (count !== null && count !== ultimoCountBanco) {
-                                if (ultimoCountBanco !== -1) carregarSolicitacoes();
-                                ultimoCountBanco = count;
-                            }
-                            carregarProdutosAdmin(); 
-                        } catch(e) {}
-                    }, 60000);
+                if (novoOrcamento.status === 'pendente') {
+                    if (!checkBaixos || (parseFloat(novoOrcamento.desconto_solicitado) || 0) > 18) {
+                        const badge = document.getElementById('badge-solicitacoes');
+                        if (badge) {
+                            let atual = parseInt(badge.innerText) || 0;
+                            atualizarBadge(atual + 1);
+                        }
+                        if (typeof dispararNotificacaoDesktop === 'function') {
+                            dispararNotificacaoDesktop(novoOrcamento);
+                        }
+                    }
                 }
-            } else if (status === 'CLOSED' || status === 'TIMED_OUT') {
-                console.log("💤 Realtime em pausa (Aba em segundo plano). Aguardando reconexão automática...");
-            }
-        });
+            })
+            .on('postgres_changes', { 
+                event: 'UPDATE', 
+                schema: 'public', 
+                table: 'configuracoes', 
+                filter: 'chave=eq.versao_estoque' 
+            }, () => {
+                carregarProdutosAdmin(true);
+            })
+            .subscribe((status) => {
+                if (status === 'SUBSCRIBED') {
+                    if (window.timerPollingAdmin) {
+                        clearInterval(window.timerPollingAdmin);
+                        window.timerPollingAdmin = null;
+                        usandoPlanoBAdmin = false;
+                    }
+                } else if (status === 'CHANNEL_ERROR') {
+                    window.canalAdminGlobal = null;
+                    if (!usandoPlanoBAdmin) {
+                        usandoPlanoBAdmin = true;
+                        let ultimoCountBanco = -1;
+                        window.timerPollingAdmin = setInterval(async () => {
+                            try {
+                                const checkBaixos = document.getElementById('filtro-ocultar-baixos')?.checked;
+                                let query = supabase.from('solicitacoes_orcamento').select('*', { count: 'exact', head: true }).eq('status', 'pendente');
+                                if (checkBaixos) query = query.gt('desconto_solicitado', 18);
+                                const { count } = await query;
+                                if (count !== null && count !== ultimoCountBanco) {
+                                    if (ultimoCountBanco !== -1) carregarSolicitacoes();
+                                    ultimoCountBanco = count;
+                                }
+                                carregarProdutosAdmin();
+                            } catch (e) {}
+                        }, 60000);
+                    }
+                }
+            });
+    } finally {
+        iniciandoCanalAdmin = false;
+    }
 }
-
-// Chame a função após verificar o acesso
-iniciarMonitoramentoAdmin();
 
 document.getElementById('filtro-busca')?.addEventListener('input', (e) => {
     filtroBusca = e.target.value.toLowerCase();
@@ -1776,7 +1760,7 @@ window.salvarProduto = async function() {
     btn.textContent = 'Salvando...';
 
     try {
-        const dadosProduto = { sku, codfab, marca, tipo, capacidade: capacidade ? parseInt(capacidade) : null, modelo, estoque: estoque !== '' ? parseInt(estoque) : null, markup_base: markup };
+        const dadosProduto = { sku, descricao, codfab, marca, tipo, capacidade: capacidade ? parseInt(capacidade) : null, modelo, estoque: estoque !== '' ? parseInt(estoque) : null, markup_base: markup };
         const dadosCusto   = { sku, descricao, codfab, marca, custo, verba };
 
         if (skuOriginal) {
@@ -2553,3 +2537,398 @@ window.confirmarAtualizacaoSB2 = async function () {
         else alert('Erro ao gravar: ' + erro.message);
     }
 };
+
+// ============================================================
+// 7. MÓDULO DE AVISOS (STORAGE) E PROMOÇÕES (COLUNA promocao = '*')
+// ============================================================
+let listaAvisos = [];
+
+const notificarAvisoPromo = (msg, tipo = 'sucesso') => {
+    if (typeof toast === 'function') toast(msg, tipo);
+    else alert(msg);
+};
+
+window.carregarAbaAvisosPromocoes = async function () {
+    await window.carregarAvisosAdmin();
+    window.renderizarTabelaPromocoes();
+};
+
+// --- GESTÃO DE AVISOS ---
+window.carregarAvisosAdmin = async function () {
+    const container = document.getElementById('lista-avisos-admin');
+    if (!container) return;
+    container.innerHTML = '<p class="text-sm text-slate-400 italic col-span-full">Carregando avisos...</p>';
+
+    const { data, error } = await supabase
+        .from('avisos')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+    if (error) {
+        container.innerHTML = `<p class="text-sm text-red-600 col-span-full">Erro ao carregar avisos: ${error.message}</p>`;
+        return;
+    }
+
+    if (typeof auditarDownload === 'function') auditarDownload('SUPABASE', 'Lista de Avisos', data);
+    listaAvisos = data || [];
+    renderizarCardsAvisos();
+};
+
+function renderizarCardsAvisos() {
+    const container = document.getElementById('lista-avisos-admin');
+    if (!container) return;
+
+    if (listaAvisos.length === 0) {
+        container.innerHTML = `
+            <div class="col-span-full bg-white border border-slate-200 rounded p-8 text-center">
+                <p class="text-sm font-bold text-slate-600">Nenhum aviso cadastrado.</p>
+                <p class="text-xs text-slate-400 mt-1">Clique em "Novo Aviso" para publicar comunicados ou lâminas.</p>
+            </div>`;
+        return;
+    }
+
+    container.innerHTML = listaAvisos.map(av => {
+        const dataFmt = new Date(av.created_at).toLocaleString('pt-BR', {
+            day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'
+        });
+        const badgeAtivo = av.ativo
+            ? `<span class="bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded text-[10px] font-black uppercase">Ativo</span>`
+            : `<span class="bg-slate-100 text-slate-500 px-2 py-0.5 rounded text-[10px] font-black uppercase">Inativo</span>`;
+
+        const imgHtml = av.url_imagem
+            ? `<div class="h-44 bg-slate-100 border-b border-slate-100 overflow-hidden flex items-center justify-center">
+                   <img src="${av.url_imagem}" alt="${av.titulo || ''}" class="w-full h-full object-cover cursor-pointer hover:opacity-90 transition-opacity" onclick="window.open('${av.url_imagem}', '_blank')">
+               </div>`
+            : `<div class="h-24 bg-slate-50 border-b border-slate-100 flex items-center justify-center text-slate-300 text-xs font-bold uppercase">
+                   <i class="fas fa-image mr-1.5"></i> Sem imagem
+               </div>`;
+
+        return `
+            <div class="bg-white border border-slate-200 rounded shadow-sm overflow-hidden flex flex-col justify-between">
+                <div>
+                    ${imgHtml}
+                    <div class="p-4">
+                        <div class="flex items-center justify-between gap-2 mb-2">
+                            <div class="flex items-center gap-1.5">
+                                ${badgeAtivo}
+                                <span class="bg-blue-50 text-blue-700 border border-blue-100 px-2 py-0.5 rounded text-[10px] font-mono font-bold">v${av.versao ?? 1}</span>
+                            </div>
+                            <span class="text-[10px] text-slate-400">${dataFmt}</span>
+                        </div>
+                        <h3 class="font-bold text-slate-800 text-sm mb-1">${av.titulo || 'Sem título'}</h3>
+                        <p class="text-xs text-slate-600 whitespace-pre-line line-clamp-3">${av.mensagem || ''}</p>
+                    </div>
+                </div>
+                <div class="px-4 py-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-2">
+                    <button onclick="alternarStatusAviso('${av.id}', ${!av.ativo})"
+                        class="text-[11px] font-bold px-2.5 py-1 rounded border ${av.ativo ? 'border-slate-300 text-slate-600 hover:bg-slate-100' : 'border-emerald-300 text-emerald-700 bg-emerald-50 hover:bg-emerald-100'} transition-colors">
+                        ${av.ativo ? 'Desativar' : 'Ativar'}
+                    </button>
+                    <div class="flex gap-1.5">
+                        <button onclick="abrirModalAviso('${av.id}')" class="text-blue-600 hover:bg-blue-50 border border-blue-200 px-2.5 py-1 rounded text-xs font-bold transition-colors" title="Editar">
+                            <i class="fas fa-edit"></i>
+                        </button>
+                        <button onclick="excluirAviso('${av.id}')" class="text-red-500 hover:bg-red-50 border border-red-200 px-2.5 py-1 rounded text-xs font-bold transition-colors" title="Excluir">
+                            <i class="fas fa-trash"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>`;
+    }).join('');
+}
+
+document.getElementById('av-arquivo')?.addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const previewContainer = document.getElementById('av-preview-container');
+    const previewImg = document.getElementById('av-preview-img');
+    previewImg.src = URL.createObjectURL(file);
+    previewContainer.classList.remove('hidden');
+});
+
+window.removerImagemAviso = function () {
+    document.getElementById('av-arquivo').value = '';
+    document.getElementById('av-url-atual').value = '';
+    document.getElementById('av-preview-img').src = '';
+    document.getElementById('av-preview-container').classList.add('hidden');
+};
+
+window.abrirModalAviso = function (id = null) {
+    document.getElementById('form-aviso').reset();
+    document.getElementById('av-id').value = '';
+    document.getElementById('av-url-atual').value = '';
+    document.getElementById('av-preview-container').classList.add('hidden');
+    document.getElementById('av-preview-img').src = '';
+
+    const tituloModal = document.getElementById('modal-aviso-titulo');
+
+    if (id) {
+        const av = listaAvisos.find(a => String(a.id) === String(id));
+        if (!av) return;
+        tituloModal.textContent = 'Editar Aviso';
+        document.getElementById('av-id').value = av.id;
+        document.getElementById('av-titulo').value = av.titulo || '';
+        document.getElementById('av-mensagem').value = av.mensagem || '';
+        document.getElementById('av-versao').value = av.versao ?? 1;
+        document.getElementById('av-ativo').checked = !!av.ativo;
+        document.getElementById('av-url-atual').value = av.url_imagem || '';
+
+        if (av.url_imagem) {
+            document.getElementById('av-preview-img').src = av.url_imagem;
+            document.getElementById('av-preview-container').classList.remove('hidden');
+        }
+    } else {
+        tituloModal.textContent = 'Novo Aviso';
+        document.getElementById('av-versao').value = 1;
+        document.getElementById('av-ativo').checked = true;
+    }
+
+    document.getElementById('modal-aviso').classList.remove('hidden');
+};
+
+window.fecharModalAviso = function () {
+    document.getElementById('modal-aviso').classList.add('hidden');
+};
+
+window.salvarAviso = async function () {
+    const id = document.getElementById('av-id').value;
+    const titulo = document.getElementById('av-titulo').value.trim();
+    const mensagem = document.getElementById('av-mensagem').value.trim();
+    const versao = parseInt(document.getElementById('av-versao').value) || 1;
+    const ativo = document.getElementById('av-ativo').checked;
+    const arquivo = document.getElementById('av-arquivo').files[0];
+    let urlImagem = document.getElementById('av-url-atual').value || null;
+
+    if (!titulo) {
+        notificarAvisoPromo('Informe o título do aviso.', 'aviso');
+        return;
+    }
+
+    const btn = document.getElementById('btn-salvar-aviso');
+    btn.disabled = true;
+    btn.textContent = 'Salvando...';
+
+    try {
+        if (arquivo) {
+            const nomeLimpo = arquivo.name
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .replace(/[^a-zA-Z0-9._-]/g, '_');
+            const caminhoArquivo = `${Date.now()}_${nomeLimpo}`;
+
+            const { error: erroUpload } = await supabase.storage
+                .from('avisos')
+                .upload(caminhoArquivo, arquivo, { upsert: true });
+
+            if (erroUpload) throw new Error('Falha no upload da imagem: ' + erroUpload.message);
+
+            const { data: publicData } = supabase.storage
+                .from('avisos')
+                .getPublicUrl(caminhoArquivo);
+
+            urlImagem = publicData.publicUrl;
+        }
+
+        const payload = {
+            titulo,
+            mensagem,
+            versao,
+            ativo,
+            url_imagem: urlImagem
+        };
+
+        const { error } = id
+            ? await supabase.from('avisos').update(payload).eq('id', id)
+            : await supabase.from('avisos').insert([payload]);
+
+        if (error) throw error;
+
+        window.fecharModalAviso();
+        notificarAvisoPromo(id ? 'Aviso atualizado com sucesso!' : 'Aviso publicado com sucesso!', 'sucesso');
+        await window.carregarAvisosAdmin();
+    } catch (err) {
+        console.error('Erro ao salvar aviso:', err);
+        notificarAvisoPromo('Erro: ' + err.message, 'erro');
+    } finally {
+        btn.disabled = false;
+        btn.textContent = 'Salvar Aviso';
+    }
+};
+
+window.alternarStatusAviso = async function (id, novoStatus) {
+    const { error } = await supabase
+        .from('avisos')
+        .update({ ativo: novoStatus })
+        .eq('id', id);
+
+    if (error) {
+        notificarAvisoPromo('Erro ao alterar status: ' + error.message, 'erro');
+        return;
+    }
+    notificarAvisoPromo(novoStatus ? 'Aviso ativado.' : 'Aviso desativado.', 'sucesso');
+    await window.carregarAvisosAdmin();
+};
+
+window.excluirAviso = async function (id) {
+    const ok = await confirmPopup('Excluir este aviso permanentemente?', {
+        titulo: 'Excluir aviso', confirmarTexto: 'Excluir'
+    });
+    if (!ok) return;
+
+    const av = listaAvisos.find(a => String(a.id) === String(id));
+    const { error } = await supabase.from('avisos').delete().eq('id', id);
+
+    if (error) {
+        notificarAvisoPromo('Erro ao excluir: ' + error.message, 'erro');
+        return;
+    }
+
+    if (av?.url_imagem && av.url_imagem.includes('/storage/v1/object/public/avisos/')) {
+        const nomeArquivo = decodeURIComponent(av.url_imagem.split('/storage/v1/object/public/avisos/')[1]);
+        await supabase.storage.from('avisos').remove([nomeArquivo]);
+    }
+
+    notificarAvisoPromo('Aviso excluído.', 'aviso');
+    await window.carregarAvisosAdmin();
+};
+
+// --- GESTÃO DE PROMOÇÕES (COLUNA promocao = '*') ---
+function atualizarContadorPromocoes() {
+    const total = produtos.filter(p => String(p.promocao || '').trim() === '*').length;
+    const el = document.getElementById('promo-contador');
+    if (el) el.textContent = total;
+}
+
+window.renderizarTabelaPromocoes = function () {
+    const corpo = document.getElementById('promo-corpo-tabela');
+    if (!corpo) return;
+
+    atualizarContadorPromocoes();
+
+    const busca = (document.getElementById('promo-busca')?.value || '').toLowerCase().trim();
+    const marca = (document.getElementById('promo-marca')?.value || '').toUpperCase();
+    const tipo = (document.getElementById('promo-tipo')?.value || '').toUpperCase();
+    const somentePromo = document.getElementById('promo-somente-ativos')?.checked;
+
+    const filtrados = produtos
+        .filter(item => {
+            const emPromo = String(item.promocao || '').trim() === '*';
+            if (somentePromo && !emPromo) return false;
+
+            const sku = String(item.sku || '').toLowerCase();
+            const desc = String(item.descricao || item.produto || '').toLowerCase();
+            const cod = String(item.codfab || item["codigo fabricante"] || '').toLowerCase();
+            const matchBusca = !busca || sku.includes(busca) || desc.includes(busca) || cod.includes(busca);
+            const matchMarca = !marca || (item.marca || '').toUpperCase() === marca;
+
+            let matchTipo = true;
+            const tipoItem = (item.tipo || item.TIPO || '').toUpperCase();
+            if (tipo === 'CONDENSADORA') matchTipo = tipoItem.includes('CONDENSADORA');
+            else if (tipo === 'EVAPORADORA') matchTipo = tipoItem.includes('EVAPORADORA');
+            else if (tipo === 'ACESSORIOS') matchTipo = !tipoItem.includes('CONDENSADORA') && !tipoItem.includes('EVAPORADORA');
+
+            return matchBusca && matchMarca && matchTipo;
+        })
+        .sort((a, b) => (a.marca || '').localeCompare(b.marca || '') || (a.descricao || '').localeCompare(b.descricao || ''));
+
+    if (filtrados.length === 0) {
+        corpo.innerHTML = '<tr><td colspan="6" class="p-8 text-center text-slate-400 italic text-sm">Nenhum produto encontrado.</td></tr>';
+        return;
+    }
+
+    corpo.innerHTML = filtrados.map(item => {
+        const emPromo = String(item.promocao || '').trim() === '*';
+        const precoVenda = calcularPrecoVenda(item);
+        const skuEsc = String(item.sku).replace(/'/g, "\\'");
+
+        return `
+            <tr class="border-b border-slate-100 transition-colors text-xs ${emPromo ? 'bg-amber-50/60 hover:bg-amber-50' : 'hover:bg-slate-50'}">
+                <td class="p-4 text-center">
+                    <button onclick="alternarPromocaoProduto('${skuEsc}')"
+                        class="px-3 py-1.5 rounded font-black text-xs transition-all border ${emPromo
+                            ? 'bg-amber-500 hover:bg-amber-600 text-white border-amber-600 shadow-sm'
+                            : 'bg-white hover:bg-slate-100 text-slate-400 border-slate-300'}"
+                        title="${emPromo ? 'Remover da promoção' : 'Marcar como promoção (*)'}">
+                        ${emPromo ? '<i class="fas fa-star mr-1"></i> * ATIVO' : 'Normal'}
+                    </button>
+                </td>
+                <td class="p-4 font-mono font-bold text-slate-800">${item.sku}</td>
+                <td class="p-4 font-bold text-slate-800">${(item.descricao || item.produto || '---').toUpperCase()}</td>
+                <td class="p-4 font-bold text-slate-600">${item.codfab || item["codigo fabricante"] || '---'}</td>
+                <td class="p-4 font-bold text-slate-700">${item.marca || '---'}</td>
+                <td class="p-4 text-right font-black text-blue-600">R$ ${precoVenda.toFixed(2)}</td>
+            </tr>`;
+    }).join('');
+};
+
+window.alternarPromocaoProduto = async function (sku) {
+    const prod = produtos.find(p => String(p.sku) === String(sku));
+    if (!prod) return;
+
+    const estavaEmPromo = String(prod.promocao || '').trim() === '*';
+    const novoValor = estavaEmPromo ? null : '*';
+
+    const { error } = await supabase
+        .from('produtos')
+        .update({ promocao: novoValor })
+        .eq('sku', sku);
+
+    if (error) {
+        notificarAvisoPromo('Erro ao atualizar promoção: ' + error.message, 'erro');
+        return;
+    }
+
+    const novaVersao = String(Date.now());
+    await supabase
+        .from('configuracoes')
+        .update({ valor: novaVersao })
+        .eq('chave', 'versao_catalogo');
+
+    prod.promocao = novoValor;
+    localStorage.setItem('climario_catalogo_admin', JSON.stringify(produtos));
+    localStorage.setItem('climario_versao_admin_custos', novaVersao);
+
+    window.renderizarTabelaPromocoes();
+    notificarAvisoPromo(novoValor === '*' ? `SKU ${sku} marcado em promoção (*)` : `SKU ${sku} removido da promoção.`, 'sucesso');
+};
+
+window.limparTodasPromocoes = async function () {
+    const qtd = produtos.filter(p => String(p.promocao || '').trim() === '*').length;
+    if (qtd === 0) {
+        notificarAvisoPromo('Nenhum produto está em promoção no momento.', 'aviso');
+        return;
+    }
+
+    const ok = await confirmPopup(`Remover o indicador de promoção (*) de todos os ${qtd} produtos?`, {
+        titulo: 'Limpar promoções', confirmarTexto: 'Limpar tudo'
+    });
+    if (!ok) return;
+
+    const { error } = await supabase
+        .from('produtos')
+        .update({ promocao: null })
+        .eq('promocao', '*');
+
+    if (error) {
+        notificarAvisoPromo('Erro ao limpar promoções: ' + error.message, 'erro');
+        return;
+    }
+
+    const novaVersao = String(Date.now());
+    await supabase
+        .from('configuracoes')
+        .update({ valor: novaVersao })
+        .eq('chave', 'versao_catalogo');
+
+    produtos.forEach(p => { p.promocao = null; });
+    localStorage.setItem('climario_catalogo_admin', JSON.stringify(produtos));
+    localStorage.setItem('climario_versao_admin_custos', novaVersao);
+
+    window.renderizarTabelaPromocoes();
+    notificarAvisoPromo('Todas as promoções foram removidas.', 'aviso');
+};
+
+document.getElementById('promo-busca')?.addEventListener('input', window.renderizarTabelaPromocoes);
+document.getElementById('promo-marca')?.addEventListener('change', window.renderizarTabelaPromocoes);
+document.getElementById('promo-tipo')?.addEventListener('change', window.renderizarTabelaPromocoes);
+document.getElementById('promo-somente-ativos')?.addEventListener('change', window.renderizarTabelaPromocoes);

@@ -102,6 +102,11 @@
                     <span class="nav-text whitespace-nowrap">Solicitações</span>
                     <span id="badge-solicitacoes" class="absolute right-3 bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded hidden">0</span>
                 </button>
+                <button onclick="mudarAba('avisos')" id="btn-aba-avisos"
+                    class="w-full flex items-center gap-3 pl-4 pr-3 py-2.5 text-sm font-medium border-l-2 rounded-r-sm transition-colors border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-800/50">
+                    <i class="fas fa-bullhorn flex-shrink-0 w-4 text-center"></i>
+                    <span class="nav-text whitespace-nowrap">Avisos e Promoções</span>
+                </button>
                 <button onclick="mudarAba('vendas')" id="btn-aba-vendas"
                     class="w-full flex items-center gap-3 pl-4 pr-3 py-2.5 text-sm font-medium border-l-2 rounded-r-sm transition-colors border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-800/50">
                     <i class="fas fa-calculator flex-shrink-0 w-4 text-center"></i>
@@ -381,6 +386,89 @@
                             <button id="btn-carregar-mais-admin" onclick="carregarMaisSolicitacoesAdmin()" class="hidden bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 px-6 py-2 rounded text-xs font-bold shadow-sm transition-colors flex items-center gap-2">
                                 <i class="fas fa-chevron-down"></i> Carregar Mais Antigos
                             </button>
+                        </div>
+                    </div>
+                </section>
+
+                <section id="secao-avisos" class="hidden space-y-4">
+                    <div class="flex border-b border-slate-200">
+                        <button id="btn-subav-avisos" onclick="mudarSubAbaAvisos('avisos')"
+                            class="px-4 py-2.5 text-sm font-bold border-b-2 border-blue-700 text-blue-700 -mb-px transition-colors">
+                            <i class="fas fa-bullhorn mr-1.5"></i>Avisos
+                        </button>
+                        <button id="btn-subav-promocoes" onclick="mudarSubAbaAvisos('promocoes')"
+                            class="px-4 py-2.5 text-sm font-bold border-b-2 border-transparent text-slate-500 hover:text-slate-700 -mb-px transition-colors">
+                            <i class="fas fa-tag mr-1.5"></i>Promoções
+                        </button>
+                    </div>
+
+                    <!-- SUB-ABA: AVISOS -->
+                    <div id="subav-avisos" class="space-y-4 pt-2">
+                        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                            <button onclick="abrirModalAviso()" class="w-full sm:w-auto bg-blue-700 hover:bg-blue-800 text-white px-4 py-2.5 sm:py-2 rounded text-xs font-bold uppercase transition-all flex items-center justify-center gap-2">
+                                <i class="fas fa-plus"></i> Novo Aviso
+                            </button>
+                            <button onclick="window.carregarAvisosAdmin()" class="w-full sm:w-auto bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 px-4 py-2 rounded text-xs font-bold uppercase transition-all flex items-center justify-center gap-2">
+                                <i class="fas fa-rotate"></i> Atualizar Lista
+                            </button>
+                        </div>
+
+                        <div id="lista-avisos-admin" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                            <p class="text-sm text-slate-400 italic">Carregando avisos...</p>
+                        </div>
+                    </div>
+
+                    <!-- SUB-ABA: PROMOÇÕES -->
+                    <div id="subav-promocoes" class="hidden space-y-4 pt-2">
+                        <div class="bg-white p-4 rounded border border-slate-200 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                            <div class="flex items-center gap-3">
+                                <span class="bg-amber-100 text-amber-700 px-3 py-1.5 rounded text-xs font-black uppercase">
+                                    <i class="fas fa-star mr-1"></i> <span id="promo-contador">0</span> em promoção
+                                </span>
+                                <span class="text-xs text-slate-500">Produtos marcados com <b>*</b> são destacados no painel do vendedor.</span>
+                            </div>
+                            <button onclick="limparTodasPromocoes()" class="w-full sm:w-auto bg-white hover:bg-red-50 text-red-600 border border-red-300 px-3 py-1.5 rounded text-xs font-bold uppercase transition-all">
+                                <i class="fas fa-eraser mr-1"></i> Remover Todas (*)
+                            </button>
+                        </div>
+
+                        <div class="bg-white p-4 rounded border border-slate-200 shadow-sm flex flex-col md:flex-row gap-3 items-center">
+                            <input type="text" id="promo-busca" placeholder="Buscar por SKU, Descrição ou Cód. Fabricante..."
+                                class="flex-1 w-full border border-slate-200 rounded px-4 py-2 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+                            <select id="promo-marca" class="w-full md:w-auto border border-slate-200 rounded px-4 py-2 text-sm font-bold text-slate-700 outline-none">
+                                <option value="">Todas as Marcas</option>
+                                <option>SAMSUNG</option><option>LG</option><option>LG BI</option>
+                                <option>DAIKIN</option><option>DAIKIN BI</option><option>DAIKIN TRI</option>
+                                <option>ELGIN</option><option>MIDEA</option><option>GREE</option><option>FUJITSU</option>
+                            </select>
+                            <select id="promo-tipo" class="w-full md:w-auto border border-slate-200 rounded px-4 py-2 text-sm font-bold text-slate-700 outline-none">
+                                <option value="">Todos os Tipos</option>
+                                <option value="CONDENSADORA">CONDENSADORA</option>
+                                <option value="EVAPORADORA">EVAPORADORA</option>
+                                <option value="ACESSORIOS">Acessórios</option>
+                            </select>
+                            <label class="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded px-3 py-2 cursor-pointer select-none w-full md:w-auto">
+                                <input type="checkbox" id="promo-somente-ativos" class="w-4 h-4 text-blue-600 rounded border-slate-300 cursor-pointer">
+                                <span class="text-xs font-bold text-slate-700 whitespace-nowrap">Somente Promoção (*)</span>
+                            </label>
+                        </div>
+
+                        <div class="bg-white border border-slate-200 rounded shadow-sm overflow-hidden">
+                            <div class="overflow-x-auto custom-scrollbar">
+                                <table class="w-full border-collapse bg-white whitespace-nowrap min-w-[750px]">
+                                    <thead class="bg-slate-50 border-b border-slate-200 text-[10px] uppercase font-bold text-slate-500">
+                                        <tr>
+                                            <th class="p-4 text-center text-slate-900 w-28">Promoção</th>
+                                            <th class="p-4 text-left text-slate-900">SKU</th>
+                                            <th class="p-4 text-left text-slate-900">Produto</th>
+                                            <th class="p-4 text-left text-slate-900">Cód. Fabricante</th>
+                                            <th class="p-4 text-left text-slate-900">Marca</th>
+                                            <th class="p-4 text-right text-slate-900">Preço Venda</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="promo-corpo-tabela"></tbody>
+                                </table>
+                            </div>
                         </div>
                     </div>
                 </section>
@@ -922,6 +1010,59 @@
         </div>
     </div>
 
+    <!-- Modal: Novo/Editar Aviso -->
+    <div id="modal-aviso" class="fixed inset-0 bg-slate-900 bg-opacity-60 z-[70] hidden flex justify-center items-center backdrop-blur-sm px-2">
+        <div class="bg-white rounded shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col">
+            <div class="bg-slate-50 border-b border-slate-200 p-4 flex justify-between items-center">
+                <h2 class="text-lg font-black text-slate-800" id="modal-aviso-titulo">Novo Aviso</h2>
+                <button onclick="fecharModalAviso()" class="text-slate-400 hover:text-red-500 text-2xl font-bold leading-none">&times;</button>
+            </div>
+            <form id="form-aviso" class="p-4 sm:p-6 overflow-y-auto custom-scrollbar flex-1 space-y-4" onsubmit="return false;">
+                <input type="hidden" id="av-id">
+                <input type="hidden" id="av-url-atual">
+
+                <div>
+                    <label class="block text-xs font-bold text-slate-600 mb-1">Título <span class="text-red-500">*</span></label>
+                    <input type="text" id="av-titulo" class="w-full border border-slate-300 rounded px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500 font-bold" placeholder="Ex: Lâmina Multi LG - Tabela Atualizada">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-slate-600 mb-1">Mensagem</label>
+                    <textarea id="av-mensagem" rows="3" class="w-full border border-slate-300 rounded px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500" placeholder="Texto explicativo que aparecerá para os vendedores..."></textarea>
+                </div>
+
+                <div class="grid grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-bold text-slate-600 mb-1">Versão</label>
+                        <input type="number" id="av-versao" min="1" value="1" class="w-full border border-slate-300 rounded px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500 font-mono font-bold">
+                    </div>
+                    <div class="flex items-end pb-2">
+                        <label class="flex items-center gap-2 cursor-pointer select-none">
+                            <input type="checkbox" id="av-ativo" checked class="w-4 h-4 text-blue-600 rounded border-slate-300 cursor-pointer">
+                            <span class="text-xs font-bold text-slate-700 uppercase">Aviso Ativo</span>
+                        </label>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-slate-600 mb-1">Imagem / Lâmina (Bucket: avisos)</label>
+                    <input type="file" id="av-arquivo" accept="image/*" class="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-4 file:rounded file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 border border-slate-200 rounded p-1.5">
+                    
+                    <div id="av-preview-container" class="hidden mt-3 relative border border-slate-200 rounded p-2 bg-slate-50">
+                        <img id="av-preview-img" src="" alt="Pré-visualização" class="max-h-48 mx-auto rounded object-contain">
+                        <button type="button" onclick="removerImagemAviso()" class="mt-2 w-full text-xs font-bold text-red-600 hover:bg-red-50 py-1 rounded border border-red-200 transition-colors">
+                            <i class="fas fa-trash mr-1"></i> Remover Imagem
+                        </button>
+                    </div>
+                </div>
+            </form>
+            <div class="bg-slate-50 border-t border-slate-200 p-4 flex justify-end gap-3">
+                <button onclick="fecharModalAviso()" class="px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded transition-colors">Cancelar</button>
+                <button id="btn-salvar-aviso" onclick="salvarAviso()" class="px-6 py-2 bg-blue-700 hover:bg-blue-800 text-white text-sm font-bold rounded shadow-sm transition-colors">Salvar Aviso</button>
+            </div>
+        </div>
+    </div>
+
     <script src="popups.js"></script>
     <script type="module" src="admin.js"></script>
     <script>
@@ -1010,7 +1151,7 @@
         }
 
          function mudarAba(aba) {
-            const secoes = ['produtos', 'vendas', 'aprovacoes', 'configuracoes'];
+            const secoes = ['produtos', 'vendas', 'aprovacoes', 'configuracoes', 'avisos'];
             secoes.forEach(s => {
                 document.getElementById('secao-' + s).classList.add('hidden');
                 const btn = document.getElementById('btn-aba-' + s);
@@ -1027,15 +1168,34 @@
                 'produtos': ['Produtos e Preços', 'Gerencie preços, cadastre produtos e organize famílias de SKU.'],
                 'vendas': ['Simulador de Vendas', 'Crie orçamentos rápidos com os preços atuais.'],
                 'aprovacoes': ['Aprovações Comerciais', 'Avalie testes de hipótese e margens solicitadas pela Filial 1028.'],
-                'configuracoes': ['Configurações', 'Aprove cadastros de usuários e gerencie as filiais do sistema.']
+                'configuracoes': ['Configurações', 'Aprove cadastros de usuários e gerencie as filiais do sistema.'],
+                'avisos': ['Avisos e Promoções', 'Publique comunicados com imagem e marque produtos em promoção (*).']
             };
 
             document.getElementById('titulo-pagina').innerText = titulos[aba][0];
             document.getElementById('subtitulo-pagina').innerText = titulos[aba][1];
 
             if (aba === 'configuracoes' && typeof window.carregarAbaConfiguracoes === 'function') window.carregarAbaConfiguracoes();
+            if (aba === 'avisos' && typeof window.carregarAbaAvisosPromocoes === 'function') window.carregarAbaAvisosPromocoes();
 
             if(window.innerWidth < 768) toggleMobileMenu();
+        }
+
+        function mudarSubAbaAvisos(sub) {
+            const subs = ['avisos', 'promocoes'];
+            subs.forEach(s => {
+                document.getElementById('subav-' + s).classList.toggle('hidden', s !== sub);
+                const btn = document.getElementById('btn-subav-' + s);
+                if (s === sub) {
+                    btn.classList.add('border-blue-700', 'text-blue-700');
+                    btn.classList.remove('border-transparent', 'text-slate-500');
+                } else {
+                    btn.classList.remove('border-blue-700', 'text-blue-700');
+                    btn.classList.add('border-transparent', 'text-slate-500');
+                }
+            });
+            if (sub === 'avisos' && typeof window.carregarAvisosAdmin === 'function') window.carregarAvisosAdmin();
+            if (sub === 'promocoes' && typeof window.renderizarTabelaPromocoes === 'function') window.renderizarTabelaPromocoes();
         }
 
         function mudarSubAbaProdutos(sub) {
