@@ -2370,29 +2370,69 @@ async function prepararPreviewSB2() {
     document.body.appendChild(overlay);
 
     try {
-        const resposta = await fetch(API_EXCEL_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                usuario: 'Breno',
-                sql: QUERY_ESTOQUE_SB2
-            })
+        const params = new URLSearchParams({
+            usuario: 'Breno',
+            sql: QUERY_ESTOQUE_SB2.replace(/\s+/g, ' ').trim()
         });
 
+        const resposta = await fetch(`${API_EXCEL_URL}?${params.toString()}`, {
+            method: 'GET'
+        });
+
+        const textoCsv = await resposta.text();
+
         if (!resposta.ok) {
-            throw new Error(`API local retornou HTTP ${resposta.status}.`);
+            let msgErro = `API local retornou HTTP ${resposta.status}.`;
+            try {
+                const errJson = JSON.parse(textoCsv);
+                if (errJson.erro) msgErro = errJson.erro;
+            } catch (_) {}
+            throw new Error(msgErro);
         }
 
-        const retorno = await resposta.json();
+        // Faz o parse do CSV separado por ';' retornado pelo /api/excel
+        const linhasBrutas = textoCsv
+            .replace(/^\uFEFF/, '')
+            .split(/\r?\n/)
+            .filter(l => l.trim() !== '');
 
-        // Suporta retorno em array direto [...] ou encapsulado { data/dados/rows: [...] }
-        const linhas = Array.isArray(retorno)
-            ? retorno
-            : (retorno.data || retorno.dados || retorno.rows || retorno.result || []);
-
-        if (!Array.isArray(linhas) || linhas.length === 0) {
+        if (linhasBrutas.length < 2) {
             throw new Error('A consulta não retornou nenhum registro.');
         }
+
+        const parseLinhaCsv = (linha) => {
+            const cols = [];
+            let atual = '';
+            let emAspas = false;
+            for (let i = 0; i < linha.length; i++) {
+                const ch = linha[i];
+                if (ch === '"') {
+                    if (emAspas && linha[i + 1] === '"') {
+                        atual += '"';
+                        i++;
+                    } else {
+                        emAspas = !emAspas;
+                    }
+                } else if (ch === ';' && !emAspas) {
+                    cols.push(atual);
+                    atual = '';
+                } else {
+                    atual += ch;
+                }
+            }
+            cols.push(atual);
+            return cols;
+        };
+
+        const cabecalhos = parseLinhaCsv(linhasBrutas[0]).map(c => c.trim());
+        const linhas = linhasBrutas.slice(1).map(l => {
+            const valores = parseLinhaCsv(l);
+            const obj = {};
+            cabecalhos.forEach((col, idx) => {
+                obj[col] = valores[idx] !== undefined ? valores[idx].trim() : '';
+            });
+            return obj;
+        });
 
         const normFilial = v => String(v ?? '').trim().padStart(5, '0');
         const normArmazem = v => {
@@ -2404,7 +2444,7 @@ async function prepararPreviewSB2() {
         const filtradas = linhas.filter(r =>
             SB2_FILIAIS_VALIDAS.includes(normFilial(r['Filial'])) &&
             SB2_ARMAZENS_VALIDOS.includes(normArmazem(r['Armazem'])) &&
-            r['Produto'] !== null && r['Disponivel'] !== null
+            r['Produto'] !== '' && r['Disponivel'] !== ''
         );
 
         if (filtradas.length === 0) {
@@ -2435,7 +2475,7 @@ async function prepararPreviewSB2() {
             if (isNaN(sku)) { ignorados++; return; }
             if (!skusNuvem.has(sku)) { foraCatalogo.add(sku); ignorados++; return; }
 
-            let disp = parseInt(r['Disponivel']);
+            let disp = Math.trunc(parseFloat(String(r['Disponivel']).replace(',', '.')));
             if (isNaN(disp) || disp < 0) disp = 0;
 
             estoqueSomado[sku] = (estoqueSomado[sku] || 0) + disp;
@@ -2466,7 +2506,7 @@ async function prepararPreviewSB2() {
     } catch (erro) {
         console.error('Erro na sincronização via API:', erro);
         const msg = erro.message.includes('Failed to fetch')
-            ? 'Não foi possível conectar em http://localhost:5000. Verifique se o serviço local está rodando e com CORS liberado.'
+            ? 'Não foi possível conectar em http://localhost:5000. Verifique se o servidor do Portal BI está rodando.'
             : erro.message;
 
         if (typeof toast === 'function') toast('Erro: ' + msg, 'erro', 8000);
