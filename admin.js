@@ -2326,7 +2326,7 @@ WHERE B2.D_E_L_E_T_ = ''
         B1.B1_XSECAO IN ('000013')
         OR B1.B1_COD IN ('14407', '21843', '16506')
       )
-GROUP BY B2.B2_COD
+GROUP BY B2.B2_COD, B2.B2_QATU
 `;
 
 let _sb2Pendente = null;
