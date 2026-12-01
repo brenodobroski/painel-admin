@@ -2304,67 +2304,95 @@ window.migrarRegrasParaBanco = async function() {
 
 // Forcando update
 // ============================================================
-// SINCRONIZAÇÃO DE ESTOQUE VIA PLANILHA SB2 (com pré-visualização)
-// Botão injetado na aba Produtos e Preços > Preços.
-// Fluxo: clicar → selecionar planilha → PRÉ-VISUALIZAÇÃO → confirmar → sobe.
+// SINCRONIZAÇÃO DE ESTOQUE VIA API LOCAL (localhost:5000)
+// Fluxo: clicar → consulta API SQL → PRÉ-VISUALIZAÇÃO → confirmar → sobe.
 // ============================================================
+const API_EXCEL_URL = 'http://localhost:5000/api/excel';
 const SB2_FILIAIS_VALIDAS = ['01005', '01038'];
 const SB2_ARMAZENS_VALIDOS = ['01', '28', '50'];
+
+const QUERY_ESTOQUE_SB2 = `
+SELECT
+    B2.B2_FILIAL AS 'Filial',
+    B2.B2_LOCAL  AS 'Armazem',
+    B2.B2_COD    AS 'Produto',
+    B1.B1_DESC   AS 'Descricao',
+    CAST(TRY_CAST(B2.B2_QATU AS FLOAT) AS INT)    AS 'Saldo Atual',
+    CAST(TRY_CAST(B2.B2_RESERVA AS FLOAT) AS INT) AS 'Reservado',
+    B2.B2_USAI   AS 'DT Ult Saida',
+    CAST(TRY_CAST(B2.B2_QATU - B2.B2_RESERVA AS FLOAT) AS INT) AS 'Disponivel'
+FROM SB2010 B2 WITH (NOLOCK)
+INNER JOIN SB1010 B1 WITH (NOLOCK)
+    ON B1.B1_COD = B2.B2_COD
+    AND B1.D_E_L_E_T_ = ''
+WHERE B2.D_E_L_E_T_ = ''
+  AND B2.B2_FILIAL IN ('01005', '01038')
+  AND B2.B2_LOCAL  IN ('01', '28', '50')
+  AND (
+        B1.B1_XSECAO IN ('000013')
+        OR B1.B1_COD IN ('14407', '21843', '16506')
+      )
+`;
+
 let _sb2Pendente = null;
-let _libXLSX = null;
 
 // Injeta o botão na fileira de botões da sub-aba Preços
 (function injetarBotaoSincEstoque() {
     const btnExistente = document.getElementById('btn-subir-supabase');
     const linhaBotoes = btnExistente ? btnExistente.parentElement : null;
     if (!linhaBotoes || document.getElementById('btn-sinc-estoque-sb2')) return;
+
     const btn = document.createElement('button');
     btn.id = 'btn-sinc-estoque-sb2';
     btn.className = 'w-full sm:w-auto bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-3 sm:py-2 rounded text-xs font-bold uppercase transition-all flex items-center justify-center gap-2';
-    btn.innerHTML = '<i class="fas fa-file-excel"></i> Sincronizar Estoque (SB2)';
+    btn.innerHTML = '<i class="fas fa-sync-alt"></i> Sincronizar Estoque (SB2)';
     btn.onclick = () => window.sincronizarEstoqueSB2();
     linhaBotoes.appendChild(btn);
 })();
 
-function carregarSheetJS() {
-    if (_libXLSX) return Promise.resolve(_libXLSX);
-    return new Promise((resolve, reject) => {
-        const s = document.createElement('script');
-        s.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
-        s.onload = () => { _libXLSX = window.XLSX; resolve(_libXLSX); };
-        s.onerror = () => reject(new Error('Falha ao carregar a biblioteca de leitura de Excel.'));
-        document.head.appendChild(s);
-    });
-}
-
 window.sincronizarEstoqueSB2 = async function () {
     const ok = await confirmPopup(
-        'Selecione a planilha SB2 exportada do Protheus. O sistema vai filtrar (filiais 01005/01038 · armazéns 01/28/50), somar o estoque por SKU e mostrar uma PRÉ-VISUALIZAÇÃO antes de gravar. Deseja continuar?',
-        { titulo: 'Sincronizar estoque', confirmarTexto: 'Selecionar planilha', perigo: false }
+        'O sistema vai consultar o estoque atualizado direto no banco (filiais 01005/01038 · armazéns 01/28/50) e exibir uma PRÉ-VISUALIZAÇÃO antes de gravar no Supabase. Deseja continuar?',
+        { titulo: 'Sincronizar estoque', confirmarTexto: 'Consultar agora', perigo: false }
     );
     if (!ok) return;
 
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = '.xlsx,.xls';
-    input.onchange = () => { if (input.files[0]) prepararPreviewSB2(input.files[0]); };
-    input.click();
+    await prepararPreviewSB2();
 };
 
-async function prepararPreviewSB2(arquivo) {
+async function prepararPreviewSB2() {
     fecharModalPreviewSB2(true);
+
     const overlay = document.createElement('div');
     overlay.id = 'overlay-sb2-processando';
     overlay.style.cssText = 'position:fixed;inset:0;z-index:99996;display:flex;align-items:center;justify-content:center;background:rgba(10,22,40,.75);backdrop-filter:blur(3px);';
-    overlay.innerHTML = '<p style="color:#e2e8f0;font-size:14px;font-weight:700;">Processando planilha...</p>';
+    overlay.innerHTML = '<p style="color:#e2e8f0;font-size:14px;font-weight:700;"><i class="fas fa-spinner fa-spin mr-2"></i>Consultando estoque no Protheus...</p>';
     document.body.appendChild(overlay);
 
     try {
-        const XLSX = await carregarSheetJS();
-        const buffer = await arquivo.arrayBuffer();
-        const workbook = XLSX.read(buffer, { type: 'array' });
-        const linhas = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { defval: null });
-        if (linhas.length === 0) throw new Error('A planilha está vazia.');
+        const resposta = await fetch(API_EXCEL_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                usuario: 'Breno',
+                sql: QUERY_ESTOQUE_SB2
+            })
+        });
+
+        if (!resposta.ok) {
+            throw new Error(`API local retornou HTTP ${resposta.status}.`);
+        }
+
+        const retorno = await resposta.json();
+
+        // Suporta retorno em array direto [...] ou encapsulado { data/dados/rows: [...] }
+        const linhas = Array.isArray(retorno)
+            ? retorno
+            : (retorno.data || retorno.dados || retorno.rows || retorno.result || []);
+
+        if (!Array.isArray(linhas) || linhas.length === 0) {
+            throw new Error('A consulta não retornou nenhum registro.');
+        }
 
         const normFilial = v => String(v ?? '').trim().padStart(5, '0');
         const normArmazem = v => {
@@ -2378,9 +2406,12 @@ async function prepararPreviewSB2(arquivo) {
             SB2_ARMAZENS_VALIDOS.includes(normArmazem(r['Armazem'])) &&
             r['Produto'] !== null && r['Disponivel'] !== null
         );
-        if (filtradas.length === 0) throw new Error('Nenhum registro passou no filtro de filial/armazém. Confira a exportação.');
 
-        // Catálogo
+        if (filtradas.length === 0) {
+            throw new Error('Nenhum registro passou no filtro de filial/armazém.');
+        }
+
+        // Busca todos os SKUs cadastrados no Supabase
         const skusNuvem = new Set();
         let ini = 0;
         while (true) {
@@ -2391,33 +2422,55 @@ async function prepararPreviewSB2(arquivo) {
             if (data.length < 1000) break;
             ini += 1000;
         }
-        if (skusNuvem.size === 0) throw new Error('Catálogo vazio no Supabase (verifique a chave/permissão).');
+        if (skusNuvem.size === 0) throw new Error('Catálogo vazio no Supabase.');
 
-        // Soma por SKU
+        // Soma o disponível por SKU
         const estoqueSomado = {};
         const descricoes = {};
         let ignorados = 0;
         const foraCatalogo = new Set();
+
         filtradas.forEach(r => {
             const sku = parseInt(String(r['Produto']).trim());
             if (isNaN(sku)) { ignorados++; return; }
             if (!skusNuvem.has(sku)) { foraCatalogo.add(sku); ignorados++; return; }
+
             let disp = parseInt(r['Disponivel']);
             if (isNaN(disp) || disp < 0) disp = 0;
+
             estoqueSomado[sku] = (estoqueSomado[sku] || 0) + disp;
-            if (!descricoes[sku] && r['Descricao']) descricoes[sku] = String(r['Descricao']);
+            if (!descricoes[sku] && r['Descricao']) {
+                descricoes[sku] = String(r['Descricao']).trim();
+            }
         });
+
         const skusSemEstoque = [...skusNuvem].filter(s => !(s in estoqueSomado));
         skusSemEstoque.forEach(s => { estoqueSomado[s] = 0; });
 
-        const pacote = Object.entries(estoqueSomado).map(([sku, estoque]) => ({ sku: parseInt(sku), estoque }));
+        const pacote = Object.entries(estoqueSomado).map(([sku, estoque]) => ({
+            sku: parseInt(sku),
+            estoque
+        }));
 
-        _sb2Pendente = { pacote, skusSemEstoque, foraCatalogo, ignorados, totalLinhas: linhas.length, filtradas: filtradas.length, descricoes };
+        _sb2Pendente = {
+            pacote,
+            skusSemEstoque,
+            foraCatalogo,
+            ignorados,
+            totalLinhas: linhas.length,
+            filtradas: filtradas.length,
+            descricoes
+        };
+
         mostrarPreviewSB2(_sb2Pendente);
     } catch (erro) {
-        console.error(erro);
-        if (typeof toast === 'function') toast('Erro: ' + erro.message, 'erro');
-        else alert('Erro: ' + erro.message);
+        console.error('Erro na sincronização via API:', erro);
+        const msg = erro.message.includes('Failed to fetch')
+            ? 'Não foi possível conectar em http://localhost:5000. Verifique se o serviço local está rodando e com CORS liberado.'
+            : erro.message;
+
+        if (typeof toast === 'function') toast('Erro: ' + msg, 'erro', 8000);
+        else alert('Erro: ' + msg);
     } finally {
         document.getElementById('overlay-sb2-processando')?.remove();
     }
@@ -2428,7 +2481,6 @@ function mostrarPreviewSB2(d) {
     const zerados = d.skusSemEstoque.length;
     const amostra = d.pacote.filter(p => p.estoque > 0).slice(0, 25);
 
-    const moeda = null;
     const modal = document.createElement('div');
     modal.id = 'modal-preview-sb2';
     modal.className = 'fixed inset-0 z-50 flex items-center justify-center p-4';
@@ -2438,14 +2490,14 @@ function mostrarPreviewSB2(d) {
             <div class="flex items-start justify-between mb-4">
                 <div>
                     <h3 class="text-lg font-bold text-slate-900">Pré-visualização da sincronização</h3>
-                    <p class="text-xs text-slate-400 mt-0.5">Confira os números antes de gravar no banco.</p>
+                    <p class="text-xs text-slate-400 mt-0.5">Dados recebidos via API local. Confira antes de gravar.</p>
                 </div>
                 <button onclick="fecharModalPreviewSB2()" class="text-slate-400 hover:text-slate-700 text-xl leading-none px-1">&times;</button>
             </div>
 
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
                 <div class="bg-slate-50 border border-slate-200 rounded-lg p-3 text-center">
-                    <p class="text-[10px] font-bold uppercase tracking-widest text-slate-400">Linhas lidas</p>
+                    <p class="text-[10px] font-bold uppercase tracking-widest text-slate-400">Linhas retornadas</p>
                     <p class="text-xl font-extrabold text-slate-800">${d.totalLinhas}</p>
                 </div>
                 <div class="bg-emerald-50 border border-emerald-200 rounded-lg p-3 text-center">
@@ -2513,6 +2565,7 @@ window.confirmarAtualizacaoSB2 = async function () {
         const pacote = _sb2Pendente.pacote;
         const TAMANHO_LOTE = 500;
         let enviados = 0;
+
         for (let i = 0; i < pacote.length; i += TAMANHO_LOTE) {
             const lote = pacote.slice(i, i + TAMANHO_LOTE);
             const { error } = await supabase.from('produtos').upsert(lote, { onConflict: 'sku' });
@@ -2521,14 +2574,21 @@ window.confirmarAtualizacaoSB2 = async function () {
             btn.innerHTML = `<i class="fas fa-spinner fa-spin mr-1"></i> Gravando... ${enviados}/${pacote.length}`;
         }
 
-        // Quebra o cache dos apps de orçamento
-        const { error: erroVersao } = await supabase.from('configuracoes').update({ valor: String(Date.now()) }).eq('chave', 'versao_estoque');
+        const { error: erroVersao } = await supabase
+            .from('configuracoes')
+            .update({ valor: String(Date.now()) })
+            .eq('chave', 'versao_estoque');
 
+        const qtdZerados = _sb2Pendente.skusSemEstoque.length;
         fecharModalPreviewSB2();
-        const msg = `Estoque sincronizado: ${enviados} SKUs gravados${_sb2Pendente.skusSemEstoque.length ? ` (${_sb2Pendente.skusSemEstoque.length} zerados)` : ''}${erroVersao ? '. Aviso: não consegui notificar os apps.' : '. Vendedores notificados!'}`;
+        _sb2Pendente = null;
+
+        // Atualiza o cache local do próprio Admin imediatamente
+        await carregarProdutosAdmin(true);
+
+        const msg = `Estoque sincronizado: ${enviados} SKUs gravados${qtdZerados ? ` (${qtdZerados} zerados)` : ''}${erroVersao ? '. Aviso: não consegui notificar os apps.' : '. Vendedores notificados!'}`;
         if (typeof toast === 'function') toast(msg, erroVersao ? 'aviso' : 'sucesso', 8000);
         else alert(msg);
-        _sb2Pendente = null;
     } catch (erro) {
         console.error(erro);
         btn.disabled = false;
