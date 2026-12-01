@@ -2314,8 +2314,12 @@ const SB2_ARMAZENS_VALIDOS = ['01', '28', '50'];
 const QUERY_ESTOQUE_SB2 = `
 SELECT
     B2.B2_FILIAL AS 'Filial',
-    B2.B2_LOCAL  AS 'Armazém',
+    B2.B2_LOCAL  AS 'Armazem',
     B2.B2_COD    AS 'Produto',
+    B1.B1_DESC   AS 'Descricao',
+    CAST(TRY_CAST(B2.B2_QATU AS FLOAT) AS INT)    AS 'Saldo Atual',
+    CAST(TRY_CAST(B2.B2_RESERVA AS FLOAT) AS INT) AS 'Reservado',
+    B2.B2_USAI   AS 'DT Ult Saida',
     CAST(TRY_CAST(B2.B2_QATU - B2.B2_RESERVA AS FLOAT) AS INT) AS 'Disponivel'
 FROM SB2010 B2 WITH (NOLOCK)
 INNER JOIN SB1010 B1 WITH (NOLOCK)
@@ -2328,7 +2332,6 @@ WHERE B2.D_E_L_E_T_ = ''
         B1.B1_XSECAO IN ('000013')
         OR B1.B1_COD IN ('14407', '21843', '16506')
       )
-GROUP BY B2.B2_FILIAL, B2.B2_LOCAL, B2.B2_COD, B2.B2_RESERVA, B2.B2_QATU
 `;
 
 let _sb2Pendente = null;
